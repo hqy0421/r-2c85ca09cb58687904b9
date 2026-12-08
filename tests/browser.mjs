@@ -179,6 +179,107 @@ try {
     narrowMeasured: narrow.all.measured,
   });
 
+  // Regression: returning to a measured width must restore the original measured
+  // heights immediately, without waiting for the cold blocks to be remounted.
+  const widthFacts = async () => {
+    await page.locator('#snapshot').click();
+    return page.locator('#window-facts').evaluate(facts =>
+      Object.fromEntries([...facts.querySelectorAll('dt')].map(node => [node.textContent, node.nextElementSibling.textContent])));
+  };
+  const wideFacts = await widthFacts();
+  const wideMeasured = Number(wideFacts['Measured blocks'].split(' / ')[0]);
+  assert.ok(wideMeasured > 0);
+  await page.setViewportSize({ width: 980, height: 930 });
+  await page.waitForFunction(width => document.querySelector('#viewport').clientWidth < width, audit.width);
+  await page.locator('#audit-open').click();
+  await page.locator('#audit-refresh').click();
+  const narrowAgain = await download('#audit-export');
+  assert.equal(narrowAgain.width, narrow.width);
+  assert.ok(narrowAgain.epoch >= narrow.epoch);
+  await page.locator('#audit-close').click();
+  await page.setViewportSize({ width: 1390, height: 930 });
+  await page.waitForFunction(width => document.querySelector('#viewport').clientWidth === width, audit.width);
+  await page.waitForFunction(count => Number(
+    [...document.querySelector('#window-facts').querySelectorAll('dt')]
+      .find(node => node.textContent === 'Measured blocks')
+      ?.nextElementSibling?.textContent.split(' / ')[0] ?? 0) >= count, wideMeasured);
+  const restoredFacts = await widthFacts();
+  assert.equal(Number(restoredFacts['Measured blocks'].split(' / ')[0]), wideMeasured);
+  await page.locator('#audit-open').click();
+  await page.locator('#audit-refresh').click();
+  const restoredAudit = await download('#audit-export');
+  assert.equal(restoredAudit.width, audit.width);
+  const originalRows = new Map(audit.rows.map(row => [row.key, row]));
+  for (const row of restoredAudit.rows) {
+    const original = originalRows.get(row.key);
+    if (original.measured) {
+      assert.equal(row.measured, true);
+      assert.ok(Math.abs(row.actual - original.actual) < 0.015625);
+    }
+  }
+  await page.locator('#audit-close').click();
+  evidence.cases.push({ case: 'measured heights restored on return to a known width', wideMeasured });
+
+  // Regression: a walk at a fresh, never-measured width has to wait until each
+  // target is actually measured and readable; no station may be reported early.
+  await page.setViewportSize({ width: 860, height: 930 });
+  await page.waitForFunction(() => document.querySelector('#viewport').clientWidth < 900);
+  await page.locator('#stations').fill('4');
+  await page.locator('#frames').fill('8');
+  await page.locator('#start-walk').click();
+  await page.waitForFunction(() => document.querySelector('#walk-status').textContent.startsWith('complete ·'));
+  const freshWalk = await download('#export-walk');
+  assert.equal(freshWalk.stations.length, 4);
+  for (const station of freshWalk.stations) {
+    assert.equal(station.move.ok, true);
+    assert.equal(station.readings.length, 8);
+    assert.ok(station.readings.every(reading => reading.present && reading.targetHeight > 0));
+  }
+  await page.setViewportSize({ width: 1390, height: 930 });
+  await page.waitForFunction(width => document.querySelector('#viewport').clientWidth === width, audit.width);
+  evidence.cases.push({
+    case: 'walk waits for readable targets at an unmeasured width',
+    stations: freshWalk.stations.map(station => ({
+      key: station.key,
+      observations: station.readings.length,
+      firstTargetHeight: station.readings[0].targetHeight,
+    })),
+  });
+
+  // Regression: expanded and collapsed measurements of the same record are kept
+  // separately; collapsing must never inherit the expanded block's height.
+  await page.locator('[data-pane="find"]').click();
+  await page.locator('#query').fill('Handover 4');
+  await page.locator('#matches button').first().click();
+  await status('Arrived · Freshwater Gate / Reference post');
+  const recordKey = 'reading-4';
+  const recordHeights = async () => page.evaluate(key => {
+    const viewport = document.querySelector('#viewport');
+    const node = document.querySelector('.reading[data-key="' + key + '"]');
+    const rect = node.getBoundingClientRect();
+    const frame = viewport.getBoundingClientRect();
+    return { dom: rect.height, top: rect.top - frame.top };
+  }, recordKey);
+  await page.locator('#snapshot').click();
+  const firstCollapsed = await recordHeights();
+  await reading(recordKey).locator('button').click();
+  await page.waitForFunction(() => document.querySelector('[data-key="reading-4"] button')
+    ?.getAttribute('aria-expanded') === 'true');
+  const expandedBox = await box(recordKey);
+  await reading(recordKey).locator('button').click();
+  await page.waitForFunction(() => document.querySelector('[data-key="reading-4"] button')
+    ?.getAttribute('aria-expanded') === 'false');
+  await page.locator('#snapshot').click();
+  const secondCollapsed = await recordHeights();
+  assert.ok(Math.abs(secondCollapsed.dom - firstCollapsed.dom) <= 1);
+  assert.ok(expandedBox.height > secondCollapsed.dom + 100);
+  assert.ok(Math.abs(secondCollapsed.top - firstCollapsed.top) <= 2);
+  evidence.cases.push({
+    case: 'disclosure-specific height measurements',
+    expanded: expandedBox.height,
+    collapsed: [firstCollapsed.dom, secondCollapsed.dom],
+  });
+
   await page.locator('#stations').fill('5');
   await page.locator('#frames').fill('10');
   await page.locator('#start-walk').click();

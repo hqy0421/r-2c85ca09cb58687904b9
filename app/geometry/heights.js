@@ -91,16 +91,31 @@ export class HeightIndex {
   constructor(catalog, width, expanded) {
     this.catalog = catalog;
     this.epoch = 0;
+    this.observations = new Map();
     this.reset(width, expanded);
+  }
+
+  cacheKey(index, open) {
+    return this.width + '|' + index + '|' + (open ? 1 : 0);
   }
 
   reset(width, expanded) {
     this.width = Math.max(1, width);
+    this.expanded = expanded instanceof Set ? expanded : new Set(expanded ?? []);
     this.heights = Float64Array.from(this.catalog.entries, entry =>
-      estimateBlock(entry.block, this.width, expanded.has(entry.key)));
+      estimateBlock(entry.block, this.width, this.expanded.has(entry.key)));
     this.known = new Uint8Array(this.heights.length);
+    let measured = 0;
+    for (let index = 0; index < this.heights.length; index++) {
+      const observed = this.observations.get(
+        this.cacheKey(index, this.expanded.has(this.catalog.at(index).key)));
+      if (observed === undefined) continue;
+      this.heights[index] = observed;
+      this.known[index] = 1;
+      measured++;
+    }
     this.sums = new PrefixSums(this.heights);
-    this.measured = 0;
+    this.measured = measured;
     this.epoch++;
   }
 
@@ -117,19 +132,25 @@ export class HeightIndex {
     return this.sums.containing(Math.max(0, pixel));
   }
 
-  accept(index, height) {
+  accept(index, height, open = false) {
     if (!Number.isInteger(index) || index < 0 || index >= this.heights.length) return null;
     if (!Number.isFinite(height) || height < 1) return null;
+    const currentlyOpen = this.expanded.has(this.catalog.at(index).key);
+    if (Boolean(open) !== currentlyOpen) return null;
+    const key = this.cacheKey(index, currentlyOpen);
     const first = !this.known[index];
     const previous = this.heights[index];
     const delta = height - previous;
     if (first) {
       this.known[index] = 1;
       this.measured++;
+    } else if (Math.abs(delta) < 0.015625) {
+      this.observations.set(key, height);
+      return null;
     }
-    if (!first && Math.abs(delta) < 0.015625) return null;
     this.heights[index] = height;
     this.sums.add(index, delta);
+    this.observations.set(key, height);
     return { index, first, previous, height, delta };
   }
 }

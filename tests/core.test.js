@@ -56,6 +56,40 @@ test('height index applies fractional updates and assigns exact boundaries to th
   assert.equal(heights.measured, 0);
 });
 
+test('measured heights are reused at a revisited width while a new width starts unmeasured', () => {
+  const widths = [800, 640, 800];
+  const heights = new HeightIndex(catalog, widths[0], new Set());
+  const measuredAtOriginal = heights.heights[7] + 55.5;
+  assert.ok(heights.accept(7, measuredAtOriginal, false));
+  heights.reset(640, new Set());
+  assert.equal(heights.known[7], 0);
+  assert.notEqual(heights.heights[7], measuredAtOriginal);
+  heights.reset(800, new Set());
+  assert.equal(heights.measured, 1);
+  assert.equal(heights.known[7], 1);
+  assert.equal(heights.heights[7], measuredAtOriginal);
+});
+
+test('a measurement only matches the disclosure state observed at its width', () => {
+  const record = catalog.entries.find(entry => entry.block.kind === 'record');
+  const index = record.index;
+  const key = record.key;
+  const collapsed = new Set();
+  const expandedSet = new Set([key]);
+  const heights = new HeightIndex(catalog, 800, collapsed);
+  const collapsedHeight = heights.heights[index] + 12;
+  const expandedHeight = collapsedHeight + 240;
+  assert.ok(heights.accept(index, collapsedHeight, false));
+  assert.equal(heights.accept(index, expandedHeight, true), null);
+  heights.reset(800, expandedSet);
+  assert.equal(heights.known[index], 0);
+  assert.ok(heights.accept(index, expandedHeight, true));
+  assert.equal(heights.heights[index], expandedHeight);
+  heights.reset(800, collapsed);
+  assert.equal(heights.known[index], 1);
+  assert.equal(heights.heights[index], collapsedHeight);
+});
+
 test('an upstream height correction changes absolute pixels but preserves key and offset', () => {
   const heights = new HeightIndex(catalog, 780, new Set());
   const top = heights.top(103) + 36;

@@ -27,14 +27,27 @@ export class BoxObserver {
         continue;
       }
       this.reports++;
-      this.pending.set(report.target, { ...binding, node: report.target, height, stamp });
+      this.pending.set(report.target, {
+        ...binding,
+        node: report.target,
+        height,
+        open: binding.open,
+        stamp,
+      });
     }
     if (this.pending.size) this.onReady();
   }
 
-  watch(node, index, epoch) {
-    this.live.set(node, { index, epoch });
+  watch(node, index, epoch, open = false) {
+    this.live.set(node, { index, epoch, open });
     this.observer.observe(node, { box: 'border-box' });
+  }
+
+  rebind(node, index, epoch, open) {
+    if (!this.live.has(node)) return;
+    this.live.set(node, { index, epoch, open });
+    const queued = this.pending.get(node);
+    if (queued) this.pending.set(node, { ...queued, index, epoch, open });
   }
 
   forget(node) {

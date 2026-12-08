@@ -116,6 +116,29 @@ export class ResidencyWalk {
       };
     }
     const arrival = this.recorder.mark();
+    let ready = false;
+    let waitFrames = 0;
+    while (!ready) {
+      await nextFrame(signal);
+      const probe = this.surface.inspect();
+      const position = this.surface.position(key);
+      const target = probe.entries.find(entry => entry.key === key);
+      if (position?.measured && target?.visible > 0) {
+        ready = true;
+        break;
+      }
+      if (++waitFrames >= 90 || performance.now() - arrival.stamp > 3500) {
+        return {
+          key,
+          move,
+          readings,
+          status: 'incomplete',
+          reason: 'Target was not measured and readable in the new layout',
+          timing: this.recorder.since(arrival, options.frameMs),
+          approachMs: arrival.stamp - started.stamp,
+        };
+      }
+    }
     for (let i = 0; i < options.frames; i++) {
       const stamp = await nextFrame(signal);
       const sample = this.surface.inspect();

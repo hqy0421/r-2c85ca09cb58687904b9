@@ -56,13 +56,16 @@ export class ReadingSurface {
   }
 
   mount(entry) {
-    const node = createBlock(entry, this.expanded.has(entry.key), (key, open) => {
-      if (open) this.expanded.add(key);
+    const open = this.expanded.has(entry.key);
+    const node = createBlock(entry, open, (key, nextOpen) => {
+      if (nextOpen) this.expanded.add(key);
       else this.expanded.delete(key);
+      const bound = this.nodes.get(key);
+      if (bound) this.observer.rebind(bound, this.catalog.find(key).index, this.heights.epoch, nextOpen);
       this.schedule('disclosure');
     });
     this.nodes.set(entry.key, node);
-    this.observer.watch(node, entry.index, this.heights.epoch);
+    this.observer.watch(node, entry.index, this.heights.epoch, open);
     this.counters.mounted++;
     return node;
   }
@@ -110,7 +113,7 @@ export class ReadingSurface {
     }
     const changes = [];
     for (const sample of this.observer.take(this.heights.epoch)) {
-      const change = this.heights.accept(sample.index, sample.height);
+      const change = this.heights.accept(sample.index, sample.height, sample.open);
       if (change) changes.push(change);
     }
     this.counters.changed += changes.length;
